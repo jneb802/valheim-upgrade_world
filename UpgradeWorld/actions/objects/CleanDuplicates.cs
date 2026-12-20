@@ -1,50 +1,52 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace UpgradeWorld;
 /// <summary>Removes missing objects from the world.</summary>
 public class CleanDuplicates : EntityOperation
 {
-  public CleanDuplicates(Terminal context, bool pin, bool alwaysPrint, FiltererParameters args) : base(context, pin)
+  public CleanDuplicates(Terminal context, FiltererParameters args, ZDO[]? selected = null) : base(context, args.Pin)
   {
-    Clean(alwaysPrint, args);
+    Clean(args, selected);
   }
 
-  private void Clean(bool alwaysPrint, FiltererParameters args)
+  private void Clean(FiltererParameters args, ZDO[]? selected)
   {
-    var zones = Zones.GetZones(args);
-
+    var generated = ZoneSystem.instance.m_generatedZones;
+    IEnumerable<ZDO> candidates = selected ?? (IEnumerable<ZDO>)ZDOMan.instance.m_objectsByID.Values;
+    var live = candidates.Where(zdo => !Helper.IsDestroyed(zdo.m_uid));
+    if (selected == null) live = FilterZdos(live, args);
     HashSet<ZDO> toRemove = [];
-    foreach (var zone in zones)
+    foreach (var group in live.GroupBy(zdo => zdo.GetSector()))
     {
-      var sectorObjects = Helper.GetZDOs(zone);
-      if (sectorObjects == null) continue;
+      if (!generated.Contains(group.Key)) continue;
+      var sectorObjects = group.ToList();
       for (var i = 0; i < sectorObjects.Count; i++)
       {
         var zdo = sectorObjects[i];
         for (var j = i + 1; j < sectorObjects.Count; j++)
         {
           var other = sectorObjects[j];
-          if (zdo.m_prefab == other.m_prefab && zdo.m_position == other.m_position && zdo.m_rotation == other.m_rotation)
+          if (zdo.m_prefab == other.m_prefab && zdo.m_position == other.m_position && zdo.m_rotation == other.m_rotation &&
+              (zdo.m_prefab != Helper.LocationProxyHash ||
+                (LocationProxies.GetIds(zdo) == LocationProxies.GetIds(other) && zdo.GetInt(ZDOVars.s_seed) == other.GetInt(ZDOVars.s_seed))))
             toRemove.Add(other);
         }
       }
     }
     HashSet<Vector3> pins = [];
     var scene = ZNetScene.instance;
-    foreach (var zdo in toRemove)
+    var removed = 0;
+    foreach (var zdo in Helper.RemoveZDOs(toRemove))
     {
-      if (!pins.Contains(zdo.m_position))
-      {
-        AddPin(zdo.m_position);
-        pins.Add(zdo.m_position);
-      }
+      removed++;
+      if (pins.Add(zdo.m_position)) AddPin(zdo.m_position);
       if (Settings.Verbose)
         Print($"Removed duplicate object {scene.GetPrefab(zdo.m_prefab)?.name} at {zdo.m_position}.");
-      Helper.RemoveZDO(zdo);
     }
-    if (alwaysPrint || toRemove.Count > 0)
-      Print($"Removed {toRemove.Count} duplicated object{S(toRemove.Count)}.");
+    if (selected == null || removed > 0)
+      Print($"Removed {removed} duplicated object{S(removed)}.");
   }
 
 }

@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using Common;
+using System.IO;
 using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -8,24 +9,27 @@ namespace UpgradeWorld;
 [BepInPlugin(GUID, NAME, VERSION)]
 public class UpgradeWorld : BaseUnityPlugin
 {
-  const string GUID = "upgrade_world";
-  const string NAME = "Upgrade World";
-  const string VERSION = "1.87";
+  public const string GUID = "upgrade_world";
+  public const string NAME = "Upgrade World";
+  public const string VERSION = "1.91.1";
 #nullable disable
   public static ManualLogSource Log;
 #nullable enable
+  static Harmony Harmony = null!;
   public void Awake()
   {
     Log = Logger;
+    ServerIds.Init();
     Settings.Init(Config);
-    new Harmony(GUID).PatchAll();
+    Harmony = new(GUID);
+    Harmony.PatchAll();
     SetupWatcher();
   }
   public void Start()
   {
+    ServerIds.Patch(Harmony);
     Executor.SetContext(this);
     CommandWrapper.Init();
-    FiltererParameters.Parameters.Sort();
   }
 
   private void SetupWatcher()
@@ -38,20 +42,10 @@ public class UpgradeWorld : BaseUnityPlugin
     watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
     watcher.EnableRaisingEvents = true;
   }
-  bool WasConsoleVisible = false;
   public void LateUpdate()
   {
-    if (!ZNet.instance)
-    {
-      LocationOperation.SetServerIds(null);
-      VegetationOperation.SetServerIds(null);
-      return;
-    }
-    var isConsoleVisible = Console.IsVisible();
-    if (isConsoleVisible && !WasConsoleVisible)
-      ServerExecution.RequestSync();
-
-    WasConsoleVisible = isConsoleVisible;
+    Executor.PrintHint();
+    PlayerBaseFilterer.Expire();
   }
 
 #pragma warning disable IDE0051 // Remove unused private members
@@ -100,6 +94,7 @@ public class SetCommands
     new ObjectsListCommand();
     new LocationsListCommand();
     new LocationsAddCommand();
+    new LocationsRestoreCommand();
     new LocationsResetCommand();
     new ObjectsRemoveCommand();
     new ObjectsEditCommand();
@@ -126,6 +121,9 @@ public class SetCommands
     new CleanChestsCommand();
     new CleanDungeonsCommand();
     new CleanObjectsCommand();
+    new PruneSaveSystemCommand();
+    new EventsListCommand();
+    new EventsRemoveCommand();
     new CleanLocationsCommand();
     new CleanHealthCommand();
     new CleanSpawnsCommand();

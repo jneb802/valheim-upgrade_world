@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 namespace UpgradeWorld;
 ///<summary>Base class for all operations that need execution. Provides the execution logic.</summary>
-public abstract class ExecutedOperation(Terminal context, bool pin = false) : BaseOperation(context, pin)
+public abstract class ExecutedOperation(Terminal context, Minimap.PinType? pin = null) : BaseOperation(context, pin)
 {
   protected int Failed = 0;
   private string queuedInfo = "";
@@ -78,13 +78,11 @@ public abstract class ExecutedOperation(Terminal context, bool pin = false) : Ba
   }
 
   protected abstract IEnumerator OnExecute(Stopwatch sw);
-  public bool Init(bool autoStart)
+  public bool Init()
   {
     queuedInfo = OnInit();
     if (queuedInfo == "") return false;
-    var output = queuedInfo;
-    if (!autoStart) output += Helper.GetStartMessage();
-    Print(output);
+    Print(queuedInfo);
     return true;
   }
   protected abstract string OnInit();

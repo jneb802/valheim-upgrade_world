@@ -3,7 +3,7 @@ namespace UpgradeWorld;
 /// <summary>Removes missing objects from armor and item stands.</summary>
 public class CleanStands : EntityOperation
 {
-  public CleanStands(Terminal context, ZDO[] zdos, bool pin, bool alwaysPrint) : base(context, pin)
+  public CleanStands(Terminal context, ZDO[] zdos, Minimap.PinType? pin, bool alwaysPrint) : base(context, pin)
   {
     Clean(zdos, alwaysPrint);
   }
@@ -11,29 +11,15 @@ public class CleanStands : EntityOperation
   private void Clean(ZDO[] zdos, bool alwaysPrint)
   {
     var removed = 0;
+    string[] prefixes = ["0_", "1_", "2_", "3_", "4_", "5_", "6_", "7_", "8_", "9_", "10_", "11_", "12_", "13_", "14_", "15_"];
     foreach (var zdo in zdos)
     {
       var r = removed;
-      if (Clean(zdo, "0_"))
-        removed++;
-      if (Clean(zdo, "1_"))
-        removed++;
-      if (Clean(zdo, "2_"))
-        removed++;
-      if (Clean(zdo, "3_"))
-        removed++;
-      if (Clean(zdo, "4_"))
-        removed++;
-      if (Clean(zdo, "5_"))
-        removed++;
-      if (Clean(zdo, "6_"))
-        removed++;
-      if (Clean(zdo, "7_"))
-        removed++;
-      if (Clean(zdo, "8_"))
-        removed++;
-      if (Clean(zdo, "9_"))
-        removed++;
+      foreach (var prefix in prefixes)
+      {
+        if (Clean(zdo, prefix))
+          removed++;
+      }
       if (removed > r)
       {
         AddPin(zdo.m_position);
@@ -70,6 +56,18 @@ public class CleanStands : EntityOperation
       zdo.Set(prefix + "quality", 1);
       zdo.Set(ZDOVars.s_type, 0);
     }
+    else
+    {
+      foreach (var key in VisEquipmentKeys)
+      {
+        if (zdo.GetInt(key, 0) == item)
+          zdo.Set(key, 0);
+      }
+    }
     return true;
   }
+
+  private static readonly int[] VisEquipmentKeys = [
+    ZDOVars.s_leftItem, ZDOVars.s_rightItem, ZDOVars.s_leftBackItem, ZDOVars.s_rightBackItem,
+    ZDOVars.s_chestItem, ZDOVars.s_legItem, ZDOVars.s_helmetItem, ZDOVars.s_shoulderItem, ZDOVars.s_utilityItem];
 }

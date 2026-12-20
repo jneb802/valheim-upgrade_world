@@ -5,7 +5,7 @@ using Service;
 using UnityEngine;
 namespace UpgradeWorld;
 ///<summary>Base class for entity related operations. Provides some utilities.</summary>
-public abstract class EntityOperation(Terminal context, bool pin) : BaseOperation(context, pin)
+public abstract class EntityOperation(Terminal context, Minimap.PinType? pin) : BaseOperation(context, pin)
 {
   protected static string S(int i) => i > 1 ? "s" : "";
 
@@ -65,6 +65,6 @@ public abstract class EntityOperation(Terminal context, bool pin) : BaseOperatio
   // ZDOID variants: use these when the result is stored and processed later (e.g. across frames), since the ZDO may be removed or recycled by then.
   public static ZDOID[] GetZDOIDs(DataParameters args, HashSet<int> prefabs) => [.. GetZDOs(args, prefabs).Select(zdo => zdo.m_uid)];
 
-  public static IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, DataParameters args) => args.LimitZdos(args.FilterZdos(zdos, false));
-  public static IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, FiltererParameters args) => args.LimitZdos(args.FilterZdos(zdos, false));
+  public static IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, DataParameters args) => args.LimitZdos(args.FilterZdos(zdos));
+  public static IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, FiltererParameters args) => args.LimitZdos(args.FilterZdos(zdos));
 }

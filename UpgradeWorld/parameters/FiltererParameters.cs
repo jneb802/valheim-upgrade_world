@@ -14,6 +14,7 @@ public enum TargetZones
 public class FiltererParameters
 {
   public HashSet<Heightmap.Biome> Biomes = [];
+  public HashSet<string> AltBiomes = [];
   public Heightmap.Biome BiomeMask = (Heightmap.Biome)(-1);
   public int Limit = 0;
   public bool NoEdges = false;
@@ -34,9 +35,10 @@ public class FiltererParameters
   public HashSet<string> ExcludedLocationIds = [];
   private List<string> InvalidExcludedLocations = [];
   public TargetZones TargetZones = TargetZones.Generated;
-  public bool Pin;
+  public Minimap.PinType? Pin;
+  public bool? Explored;
   public List<string> Unhandled = [];
-  private bool HasLocationFilter;
+  private readonly bool HasLocationFilter;
   public bool IsBiomeValid(Heightmap.Biome biome) => Biomes.Count() == 0 || Biomes.Contains(biome);
   public bool IsBiomeValid(Vector3 pos) => IsBiomeValid(WorldGenerator.instance.GetBiome(pos));
   public bool IsBiomeValid(Vector2 pos) => IsBiomeValid(WorldGenerator.instance.GetBiome(pos.x, pos.y));
@@ -44,6 +46,7 @@ public class FiltererParameters
   public FiltererParameters(FiltererParameters pars)
   {
     Biomes = pars.Biomes;
+    AltBiomes = pars.AltBiomes;
     Limit = pars.Limit;
     Pin = pars.Pin;
     LocationIds = pars.LocationIds;
@@ -64,6 +67,7 @@ public class FiltererParameters
     Quadrants = pars.Quadrants;
     InvalidQuadrants = pars.InvalidQuadrants;
     TargetZones = pars.TargetZones;
+    Explored = pars.Explored;
     Unhandled = pars.Unhandled;
     ObjectReset = pars.ObjectReset;
     TerrainReset = pars.TerrainReset;
@@ -95,6 +99,7 @@ public class FiltererParameters
           MinDistance = distance.Min;
           MaxDistance = distance.Max;
         }
+        else if (name == "pin" && Enum.TryParse(value, true, out Minimap.PinType pin) && Enum.IsDefined(typeof(Minimap.PinType), pin)) Pin = pin;
         else if (name == "biomes") Biomes = Parse.Biomes(value);
         else if (name == "quadrant" || name == "quadrants")
         {
@@ -104,6 +109,7 @@ public class FiltererParameters
             else InvalidQuadrants.Add(quadrantValue);
           }
         }
+        else if (name == "altbiomes") AltBiomes = [.. value.Split(',')];
         else if (name == "locations")
         {
           HasLocationFilter = true;
@@ -122,7 +128,12 @@ public class FiltererParameters
       }
       else if (name == "noedges") NoEdges = true;
       else if (name == "start") Start = true;
-      else if (name == "pin") Pin = true;
+      else if (name == "pin") Pin = Minimap.PinType.Icon3;
+      else if (name == "pos")
+      {
+        var player = Helper.GetPlayerPosition();
+        Pos = new(player.x, player.z);
+      }
       else if (name == "zone") Zone = Helper.GetPlayerZone();
       else if (name == "force")
       {
@@ -178,7 +189,7 @@ public class FiltererParameters
     return true;
   }
 
-  public bool FilterPosition(Vector3 pos, bool checkExcludedZones)
+  public bool FilterPosition(Vector3 pos)
   {
     if (Biomes.Count() > 0 && !IsBiomeValid(pos)) return false;
     if (NoEdges && WorldGenerator.instance.GetBiomeArea(pos) != Heightmap.BiomeArea.Median) return false;
@@ -200,12 +211,11 @@ public class FiltererParameters
       Vector2 center = GetCenter();
       if (!Quadrants.Contains(QuadrantFilterer.GetQuadrant(new Vector2(pos.x, pos.z), center))) return false;
     }
-    if (checkExcludedZones && PlayerBaseFilterer.ExcludedZones.Contains(ZoneSystem.GetZone(pos))) return false;
     if (LocationIds.Count > 0)
     {
       var zone = ZoneSystem.GetZone(pos);
       var zs = ZoneSystem.instance;
-      if (!zs.m_locationInstances.TryGetValue(zone, out var location) || !LocationIds.Contains(location.m_location.m_prefab.Name))
+      if (!zs.m_locationInstances.TryGetValue(zone, out var location) || !LocationIds.Contains(Helper.LocationName(location.m_location)))
         return false;
     }
     if (IsLocationExcluded(ZoneSystem.GetZone(pos))) return false;
@@ -213,17 +223,19 @@ public class FiltererParameters
   }
   public bool IsLocationExcluded(Vector2s zone) => ExcludedLocationIds.Count > 0 &&
     ZoneSystem.instance.m_locationInstances.TryGetValue(zone, out ZoneSystem.LocationInstance location) &&
-    ExcludedLocationIds.Contains(location.m_location.m_prefab.Name);
-  public virtual IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, bool checkExcludedZones) => zdos
-    .Where(zdo => FilterPosition(zdo.GetPosition(), checkExcludedZones) && Roll());
+    ExcludedLocationIds.Contains(Helper.LocationName(location.m_location));
+  public virtual IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos) => zdos
+    .Where(zdo => FilterPosition(zdo.GetPosition()) && Roll());
 
-  public IEnumerable<ZDO> LimitZdos(IEnumerable<ZDO> zdos)
+  public IEnumerable<ZDO> LimitZdos(IEnumerable<ZDO> zdos) => LimitResults(zdos, zdo => zdo.GetPosition());
+
+  internal IEnumerable<T> LimitResults<T>(IEnumerable<T> results, Func<T, Vector3> getPosition)
   {
-    if (Limit <= 0) return zdos;
+    if (Limit <= 0) return results;
     Vector3 pos = Pos.HasValue ? new(Pos.Value.x, 0, Pos.Value.y) : Zone.HasValue ? ZoneSystem.GetZonePos(Zone.Value) : Vector3.zero;
-    return zdos.OrderBy(zdo => Utils.DistanceXZ(zdo.GetPosition(), pos)).Take(Limit);
+    return results.OrderBy(result => Utils.DistanceXZ(getPosition(result), pos)).Take(Limit);
   }
-  public virtual IEnumerable<ZoneSystem.LocationInstance> FilterLocations(IEnumerable<ZoneSystem.LocationInstance> locations) => locations.Where(location => FilterPosition(location.m_position, true));
+  public virtual IEnumerable<ZoneSystem.LocationInstance> FilterLocations(IEnumerable<ZoneSystem.LocationInstance> locations) => locations.Where(location => FilterPosition(location.m_position));
 
   public Vector2 GetCenter()
   {
@@ -235,6 +247,34 @@ public class FiltererParameters
     return Pos ?? Vector2.zero;
   }
 
+  internal float ObjectRadius(ZoneSystem.ZoneLocation location) => ObjectReset ?? location.m_exteriorRadius;
+  internal float TerrainRadius(ZoneSystem.ZoneLocation location) => TerrainReset == 0f ? location.m_exteriorRadius : TerrainReset;
+
+  internal Vector2s[] FilterAltBiomes(Vector2s[] zones)
+  {
+    if (AltBiomes.Count == 0) return zones;
+    List<string> messages = [];
+    return new AltBiomeFilterer(AltBiomes).FilterZones(zones, ref messages);
+  }
+
+  /// <summary>Selects locations by id (all if empty), separating the ones protected by player bases.</summary>
+  internal (List<ZoneSystem.LocationInstance> Included, List<ZoneSystem.LocationInstance> Skipped) SelectLocations(IEnumerable<string> ids)
+  {
+    var filter = ids.ToHashSet();
+    var locations = FilterLocations(ZoneSystem.instance.m_locationInstances.Values)
+      .Where(location => Helper.LocationName(location.m_location) is { Length: > 0 } name && (filter.Count == 0 || filter.Contains(name))).ToList();
+    var protectedZones = PlayerBaseFilterer.Find(SafeZones);
+    var skipped = locations.Where(location => protectedZones.Contains(ZoneSystem.GetZone(location.m_position))).ToList();
+    locations.RemoveAll(skipped.Contains);
+    return (locations, skipped);
+  }
+
+  public static string ZonesText(bool? explored) => explored switch
+  {
+    true => "explored zones",
+    false => "unexplored zones",
+    _ => "zones"
+  };
   public string Print(string operation)
   {
     var str = operation + " ";
@@ -245,7 +285,7 @@ public class FiltererParameters
         str += " (excluding biome edges)";
     }
     else
-      str += "zones";
+      str += ZonesText(Explored);
     if (MinDistance > 0 || MaxDistance > 0)
     {
       if (Zone.HasValue)
@@ -292,16 +332,28 @@ public class FiltererParameters
       str += "\nExcluded locations" + LocationOperation.IdString(ExcludedLocationIds);
     return str;
   }
-  public static List<string> Parameters = [
-    "clear", "terrain", "pos", "zone", "biomes", "locations", "excludeLocations", "min", "minDistance", "max", "maxDistance", "distance", "quadrant", "start", "noEdges", "safeZones", "terrainSafeZones", "chance", "force"
-  ];
-  public static Dictionary<string, Func<int, List<string>?>> GetAutoComplete()
+  private static readonly string[] CommonNames = ["pos", "zone", "min", "minDistance", "max", "maxDistance", "distance", "biomes", "quadrant", "excludeLocations"];
+  private static readonly string[] OptionalNames = ["pos", "zone", "pin"];
+  public static readonly string[] CleanNames = ["limit", "locations", "chance", "start", "pin", "noEdges"];
+  public static readonly string[] ResetNames = ["altbiomes", "locations", "safeZones", "terrainSafeZones", "chance", "terrain", "clear", "start", "force", "pin", "noEdges"];
+  public static void Register(string command, Dictionary<string, Func<int, List<string>?>> named, Func<List<string>>? first = null)
+  {
+    var parameters = GetParameters(named);
+    CommandWrapper.Register(command, index => first != null && index == 0 ? first() : parameters, named);
+  }
+  public static List<string> GetParameters(Dictionary<string, Func<int, List<string>?>> named) =>
+    [.. named.Keys.Concat(OptionalNames.Where(named.ContainsKey).Select(name => name + "=")).OrderBy(name => name)];
+  public static Dictionary<string, Func<int, List<string>?>> GetAutoComplete(params string[] names) => Filter(CreateAutoComplete(), names);
+  protected static Dictionary<string, Func<int, List<string>?>> Filter(Dictionary<string, Func<int, List<string>?>> autoComplete, string[] names) =>
+    CommonNames.Concat(names).ToDictionary(name => name, name => autoComplete[name]);
+  protected static Dictionary<string, Func<int, List<string>?>> CreateAutoComplete()
   {
     return new() {
-      { "pos", index => CommandWrapper.XZ("pos", "Coordinates for the center point. If not given, player's position is used", index)},
-      { "limit", index => CommandWrapper.Info("limit=<color=yellow>amount</color> | Limits the amount of objects.")},
-      { "zone", index => CommandWrapper.XZ("zone" , "Indices for the center zone", index) },
-      { "biomes", index => Enum.GetNames(typeof(Heightmap.Biome)).ToList() },
+      { "pos", index => CommandWrapper.XZ("pos", "Coordinates for the center point. If not given, world center is used. Use without = to center on the player", index)},
+      { "limit", index => index == 0 ? CommandWrapper.Info("limit=<color=yellow>amount</color> | Limits the amount of objects.") : null },
+      { "zone", index => CommandWrapper.XZ("zone" , "Indices for the center zone. Use without = to center on the player's zone", index) },
+      { "altbiomes", index => AltBiomeList.m_altBiomes.Select(biome => biome.m_name).ToList() },
+      { "biomes", index => Enum.GetNames(typeof(Heightmap.Biome)).Where(name => name != "None").ToList() },
       { "locations", index => LocationOperation.AllIds() },
       { "excludeLocations", index => LocationOperation.AllIds() },
       { "quadrant", index => index == 0 ? ["northeast", "northwest", "southeast", "southwest"] : null },
@@ -309,22 +361,17 @@ public class FiltererParameters
       { "minDistance", index => index == 0 ? CommandWrapper.Info("minDistance=<color=yellow>meters or zones</color> | Minimum distance from the center point / zone.") : null },
       { "max", index => index == 0 ? CommandWrapper.Info("max=<color=yellow>meters or zones</color> | Maximum distance from the center point / zone.") : null },
       { "maxDistance", index => index == 0 ? CommandWrapper.Info("maxDistance=<color=yellow>meters or zones</color> | Maximum distance from the center point / zone.") : null },
-      { "safeZones", index => index == 0 ? CommandWrapper.Info("safezones=<color=yellow>amount</color> | The size of protected areas around player base structures.") : null },
-      { "terrainSafeZones", index => index == 0 ? CommandWrapper.Info("terrainSafeZones=<color=yellow>amount</color> | The size of protected areas around terrain modifications.") : null },
-      { "chance", index => index == 0 ? CommandWrapper.Info("chance=<color=yellow>percentage</color> (from 0 to 100) | The chance of a single operation being done.") : null },
-      { "amount", index => index == 0 ? CommandWrapper.Info("amount=<color=yellow>number</color> | Multiplies the affected objects.") : null },
-      { "terrain", index => index == 0 ? CommandWrapper.Info("terrain=<color=yellow>meters</color> | Radius of reseted terrain.") : null },
+      { "safeZones", index => index == 0 ? CommandWrapper.Info("safeZones=<color=yellow>amount</color> | The size of protected areas around player base structures in zones (0 disables, 1 is one zone, 2 is 3x3 zones).") : null },
+      { "terrainSafeZones", index => index == 0 ? CommandWrapper.Info("terrainSafeZones=<color=yellow>amount</color> | The size of protected areas around terrain modifications in zones (0 disables, 1 is one zone, 2 is 3x3 zones).") : null },
+      { "chance", index => index == 0 ? CommandWrapper.Info("chance=<color=yellow>percentage</color> (from 0 to 100) | The chance of a single operation being done. Values up to 1 are fractions.") : null },
+      { "amount", index => index == 0 ? CommandWrapper.Info("amount=<color=yellow>number</color> | Added to the vegetation amounts. When removing, chance of each object being removed (from 0 to 1).") : null },
+      { "terrain", index => index == 0 ? CommandWrapper.Info("terrain=<color=yellow>meters</color> | Radius of reset terrain.") : null },
       { "clear", index => index == 0 ? CommandWrapper.Info("clear=<color=yellow>meters</color> | Overrides the radius of removed objects.") : null },
       { "start", index => CommandWrapper.Flag("start", "Starts the operation instantly") },
-      { "force", index => CommandWrapper.Flag("force", "Disables protected zone detection") },
-      { "pin", index => CommandWrapper.Flag("pin", "Pins results on the map") },
-      { "noEdges", index => CommandWrapper.Flag("noedges", "Excludes zones with multiple biomes") },
-      { "distance", index => {
-          if (index == 0) return CommandWrapper.Info("distance=<color=yellow>min</color>,max | Minimum distance from the center point / zone.");
-          if (index == 1) return CommandWrapper.Info("distance=min,<color=yellow>max</color> | Maximum distance from the center point / zone.");
-          return null;
-        }
-      }
+      { "force", index => CommandWrapper.Flag("force", "Disables the player base and terrain modification detection") },
+      { "pin", index => Enum.GetNames(typeof(Minimap.PinType)).ToList() },
+      { "noEdges", index => CommandWrapper.Flag("noEdges", "Excludes zones with multiple biomes") },
+      { "distance", index => index == 0 ? CommandWrapper.Info("distance=<color=yellow>min-max</color> | Minimum and maximum distance from the center point / zone.") : null }
     };
   }
   public static System.Random random = new();

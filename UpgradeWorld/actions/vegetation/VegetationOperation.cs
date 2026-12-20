@@ -1,39 +1,20 @@
-using System;
+using Common;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine;
 namespace UpgradeWorld;
 
 public abstract class VegetationOperation : ZoneOperation
 {
-  private static List<string>? ServerIds = null;
-  private static int ServerIdsHash = 0;
-  public static List<string> AllIds()
-  {
-    if (ServerIds != null) return ServerIds;
-    return [.. ZoneSystem.instance.m_vegetation.Select(veg => veg.m_prefab.name).Distinct()];
-  }
-  public static void SetServerIds(string? data)
-  {
-    if (data == null)
-    {
-      ServerIds = null;
-      ServerIdsHash = 0;
-      return;
-    }
-    var hash = data.GetStableHashCode();
-    if (ServerIdsHash == hash) return;
-    ServerIdsHash = hash;
-    ServerIds = [.. data.Split('|').Where(s => !string.IsNullOrEmpty(s))];
-  }
-  public static int GetServerIdsHash() => ServerIdsHash;
+  public static List<string> AllIds() => ServerIds.VegetationIds();
   public static HashSet<string> GetIds(List<string> ids, List<string> ignore)
   {
     return [.. AllIds().Where(id => (ids.Count == 0 || ids.Contains(id)) && (ignore.Count == 0 || !ignore.Contains(id)))];
   }
   public HashSet<string> Ids = [];
   private readonly float Amount = 1f;
-  private static List<ZoneSystem.ZoneVegetation> OriginalVegetation = [];
-  private static List<ZoneSystem.ZoneVegetation> Vegetation = [];
+  private List<ZoneSystem.ZoneVegetation> Vegetation = [];
+  private readonly List<GameObject> Spawned = [];
   public VegetationOperation(Terminal context, HashSet<string> ids, FiltererParameters args) : base(context, args)
   {
     args.TargetZones = TargetZones.Generated;
@@ -43,51 +24,61 @@ public abstract class VegetationOperation : ZoneOperation
   protected override void OnStart()
   {
     base.OnStart();
-    OriginalVegetation = ZoneSystem.instance.m_vegetation;
     Vegetation = [.. ZoneSystem.instance.m_vegetation.Select(veg => veg.Clone())];
-    if (Ids.Count > 0)
-      Set(GetWithOnlyIds(Ids, true));
-    if (Amount != 1f)
-      SetAmount(Amount);
-
-  }
-  protected void OverrideVegetation()
-  {
-    ZoneSystem.instance.m_vegetation = Vegetation;
-  }
-  protected void RestoreVegetation()
-  {
-    ZoneSystem.instance.m_vegetation = OriginalVegetation;
-  }
-  private static bool[] GetWithOnlyIds(HashSet<string> ids, bool value) =>
-    [.. Vegetation.Select(veg => ids.Contains(veg.m_prefab.name) ? value : !value)];
-  private static void Set(bool[] values)
-  {
-    for (var i = 0; i < Vegetation.Count; i++) Vegetation[i].m_enable = values[i];
-  }
-  private static void SetAmount(float amount)
-  {
-    foreach (var veg in Vegetation)
+    var filter = Ids.Count > 0;
+    foreach (var vegetation in Vegetation)
     {
-      veg.m_min += amount;
-      veg.m_max += amount;
+      if (filter) vegetation.m_enable = Ids.Contains(vegetation.m_prefab.name);
+      if (Amount == 1f) continue;
+      vegetation.m_min += Amount;
+      vegetation.m_max += Amount;
+    }
+  }
+  protected void PlaceVegetation(Vector2s zone, ref int counter)
+  {
+    var zs = ZoneSystem.instance;
+    var root = zs.m_zones[zone].m_root;
+    var zonePos = ZoneSystem.GetZonePos(zone);
+    var heightmap = Zones.GetHeightmap(root);
+    var clearAreas = AddVegetation.GetClearAreas(zone);
+    var vegetation = zs.m_vegetation;
+    var terrainReset = ResetTerrain.Active;
+    var ghostInit = ZNetView.m_ghostInit;
+    var randomState = Random.state;
+    try
+    {
+      ResetTerrain.Active = Args.TerrainReset != 0f;
+      zs.m_vegetation = Vegetation;
+      try
+      {
+        zs.PlaceVegetation(zone, zonePos, root.transform, heightmap, clearAreas, ZoneSystem.SpawnMode.Ghost, Spawned);
+      }
+      finally
+      {
+        zs.m_vegetation = vegetation;
+        ZNetView.m_ghostInit = ghostInit;
+        Random.state = randomState;
+      }
+      counter += Spawned.Count;
+      foreach (var obj in Spawned)
+      {
+        ResetTerrain.Execute(obj.transform.position, Args.TerrainReset);
+        AddPin(obj.transform.position);
+      }
+    }
+    finally
+    {
+      ResetTerrain.Active = terrainReset;
+      foreach (var obj in Spawned) Object.Destroy(obj);
+      Spawned.Clear();
     }
   }
 
-  public static void Register(string name)
+  public static void Register(string name, params string[] extras)
   {
-    CommandWrapper.Register(name, AutoComplete, Named);
-  }
-  private static Dictionary<string, Func<int, List<string>?>> CreateNamed()
-  {
-    var named = FiltererParameters.GetAutoComplete();
+    var named = FiltererParameters.GetAutoComplete(["altbiomes", "locations", "safeZones", "chance", "amount", "start", "force", "pin", "noEdges", .. extras]);
     named["id"] = index => AllIds();
     named["ignore"] = index => AllIds();
-    return named;
+    FiltererParameters.Register(name, named, AllIds);
   }
-
-  private static readonly Dictionary<string, Func<int, List<string>?>> Named = CreateNamed();
-
-  private static readonly List<string> Parameters = [.. FiltererParameters.Parameters.Concat(["id", "ignore"]).OrderBy(x => x)];
-  private static readonly Func<int, List<string>> AutoComplete = index => index == 0 ? AllIds() : Parameters;
 }

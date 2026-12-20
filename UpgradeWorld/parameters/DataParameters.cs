@@ -23,6 +23,7 @@ public class DataParameters : IdParameters
     {
       var split = par.Split('=');
       var name = split[0];
+      if (split.Length == 1 && name != "log") continue;
       var value = string.Join("=", split.Skip(1));
       if (name == "level")
         Level = Parse.IntRange(value);
@@ -39,12 +40,15 @@ public class DataParameters : IdParameters
       Unhandled.Remove(par);
     }
   }
-  public override IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos, bool checkExcludedZones)
+  public override IEnumerable<ZDO> FilterZdos(IEnumerable<ZDO> zdos) =>
+    FilterData(base.FilterZdos(zdos), out _);
+
+  internal IEnumerable<ZDO> FilterData(IEnumerable<ZDO> zdos, out bool includeMissing)
   {
-    zdos = base.FilterZdos(zdos, checkExcludedZones);
+    includeMissing = Level == null || Level.Min <= 1;
     if (Level != null)
     {
-      var emptyOk = Level.Min <= 1;
+      var emptyOk = includeMissing;
       zdos = zdos.Where(zdo =>
       {
         if (!ZDOExtraData.s_ints.TryGetValue(zdo.m_uid, out var ints)) return emptyOk;
@@ -55,7 +59,8 @@ public class DataParameters : IdParameters
     if (LocationIds.Count > 0)
     {
       var ids = LocationIds.Select(s => s.GetStableHashCode()).ToHashSet();
-      zdos = zdos.Where(zdo => ids.Contains(zdo.GetInt(ZDOVars.s_location)));
+      zdos = zdos.Where(zdo => ids.Contains(zdo.m_prefab == Helper.LocationProxyHash
+        ? LocationProxies.GetHash(zdo) : zdo.GetInt(ZDOVars.s_location)));
     }
     foreach (var filter in Filters)
     {
@@ -64,19 +69,27 @@ public class DataParameters : IdParameters
       var value = split.Length > 1 ? split[1] : "";
       var includeEmpty = split.Length > 2 && (Parse.Boolean(split[2]) ?? false);
       if (DataHelper.IsDataType(key))
+      {
+        includeMissing = false;
         zdos = zdos.Where(zdo => DataHelper.HasDataOfType(zdo, key, value));
+      }
       else
+      {
+        includeMissing &= includeEmpty && key != "*";
         zdos = zdos.Where(zdo => DataHelper.HasData(zdo, key, value, includeEmpty));
+      }
     }
     return zdos;
   }
 
 
-  public static new Dictionary<string, Func<int, List<string>?>> GetAutoComplete()
+  public static readonly string[] ObjectNames = ["limit", "locations", "chance", "noEdges", "level", "filter", "type", "log", "id", "ignore"];
+  public static new Dictionary<string, Func<int, List<string>?>> GetAutoComplete(params string[] names) => Filter(CreateAutoComplete(), names);
+  protected static new Dictionary<string, Func<int, List<string>?>> CreateAutoComplete()
   {
     List<string> types = ["float", "id", "int", "long", "quat", "string", "vector"];
     List<string> truths = ["true", "false"];
-    var autoComplete = FiltererParameters.GetAutoComplete();
+    var autoComplete = FiltererParameters.CreateAutoComplete();
     autoComplete["level"] = index => index == 0 ? CommandWrapper.Info("level=<color=yellow>amount</color> or level=<color=yellow>min-max</color> | Levels of the creature.") : null;
     autoComplete["print"] = index =>
     {
@@ -86,7 +99,7 @@ public class DataParameters : IdParameters
     };
     autoComplete["data"] = index =>
     {
-      if (index == 0) return CommandWrapper.Info("data=<color=yellow>key</color>,value,type | Sets data to a given key. Type is required for new entries.");
+      if (index == 0) return CommandWrapper.Info("data=<color=yellow>key</color>,value,type | Sets data to a given key. Type is required for new entries. Empty value clears the key.");
       if (index == 1) return CommandWrapper.Info("data=key,<color=yellow>value</color>,type | Data value.");
       if (index == 2) return types;
       return null;
@@ -94,17 +107,17 @@ public class DataParameters : IdParameters
 
     autoComplete["filter"] = index =>
     {
-      if (index == 0) return CommandWrapper.Info("filter=<color=yellow>key</color>,value,includeEmpty | Filter by a data value. Use key=* to match any key.");
-      if (index == 1) return CommandWrapper.Info("filter=key,<color=yellow>value</color>,includeEmpty | Value or data type for new entries.");
+      if (index == 0) return CommandWrapper.Info("filter=<color=yellow>key</color>,value,includeEmpty | Filter by a data value. Use key=* to match any key. Key can also be a data type.");
+      if (index == 1) return CommandWrapper.Info("filter=key,<color=yellow>value</color>,includeEmpty | Required data value.");
       if (index == 2) return truths;
       return null;
     };
     autoComplete["type"] = index => ParameterComponents;
-    autoComplete["log"] = index => index == 0 ? CommandWrapper.Info("Out put to log file instead of console.") : null;
-    autoComplete["location"] = index => LocationOperation.AllIds();
+    autoComplete["log"] = index => CommandWrapper.Flag("log", "Outputs to the log file instead of the console");
+    autoComplete["id"] = index => CommandWrapper.ObjectIds();
+    autoComplete["ignore"] = index => CommandWrapper.ObjectIds();
     return autoComplete;
   }
-  public static new List<string> Parameters = [.. GetAutoComplete().Keys.OrderBy(s => s)];
 
 
   private static List<string> parameterComponents = [];

@@ -9,14 +9,12 @@ public sealed class ResetZdoCounter
 {
   internal static ResetZdoCounter? Active { get; set; }
   private readonly HashSet<ZDOID> Requested = [];
-  private readonly HashSet<ZDOID> Visited = [];
   private readonly HashSet<ZDOID> Pending = [];
   private readonly HashSet<ZDOID> AlreadyPending;
   private readonly Func<ZDOID, bool> Exists;
   public int Removed { get; private set; }
   public int PendingCount => Pending.Count;
   public int RequestedCount => Requested.Count;
-  public bool Visit(ZDOID id) => Visited.Add(id);
   public void ObserveRequest(ZDOID id)
   {
     if (!Requested.Contains(id)) AlreadyPending.Add(id);
