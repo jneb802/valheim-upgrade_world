@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using Service;
 
 namespace UpgradeWorld;
 
@@ -21,7 +19,7 @@ public class LocationRegisterCommand
       }, named);
     Helper.Command("location_register", "[id] [x,z,y=player position] - Registers a location without placing it.", (args) =>
     {
-      if (args.Length == 0)
+      if (args.Length < 2)
       {
         Helper.Print(args.Context, "Error: Missing the location id.");
         return;
@@ -29,24 +27,7 @@ public class LocationRegisterCommand
 
       if (Helper.IsClient(args)) return;
       var id = args[1];
-      var pos = Helper.GetPlayerPosition();
-      if (args.Length > 2)
-      {
-        var pieces = Parse.Split(args[2], '=');
-        if (pieces.Length == 1)
-        {
-          pos = Parse.VectorXZY(Parse.SplitWithEmpty(pieces[0]));
-        }
-        else if (pieces[0].ToLower() == "pos")
-        {
-          pos = Parse.VectorXZY(Parse.SplitWithEmpty(pieces[1]));
-        }
-        else
-        {
-          Helper.Print(args.Context, "Error: Invalid position argument.");
-          return;
-        }
-      }
+      if (!Helper.TryGetPosition(args, 2, out var pos)) return;
       new RegisterLocation(args.Context, id, pos);
     }, LocationOperation.AllIds);
   }

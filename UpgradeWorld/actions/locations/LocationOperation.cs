@@ -1,3 +1,4 @@
+using Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,8 +8,6 @@ public abstract class LocationOperation : ZoneOperation
 {
   protected int Operated = 0;
   protected string Verb = "";
-  private static List<string>? ServerIds = null;
-  private static int ServerIdsHash = 0;
   public LocationOperation(Terminal context, FiltererParameters args) : base(context, args)
   {
     args.TargetZones = TargetZones.Generated;
@@ -17,18 +16,28 @@ public abstract class LocationOperation : ZoneOperation
   protected override bool ExecuteZone(Vector2s zone)
   {
     var zs = ZoneSystem.instance;
-    var locations = zs.m_locationInstances;
-    if (!locations.TryGetValue(zone, out var location)) return true;
-    if (zs.IsZoneLoaded(zone))
+    var hasLocation = zs.m_locationInstances.TryGetValue(zone, out var location);
+    if (hasLocation && !zs.IsZoneLoaded(zone))
     {
-      if (ExecuteLocation(zone, location)) Operated++;
-      Zones.ReleaseZone(zone);
+      Zones.PokeZone(zone);
+      return false;
+    }
+    try
+    {
+      if (hasLocation && !ProtectedZones.Contains(zone) && ExecuteLocation(zone, location)) Operated++;
       return true;
     }
-    Zones.PokeZone(zone);
-    return false;
+    finally { Zones.ReleaseZone(zone); }
   }
   protected abstract bool ExecuteLocation(Vector2s zone, ZoneSystem.LocationInstance location);
+
+  protected bool CheckLocation(Vector2s zone, ZoneSystem.ZoneLocation? location)
+  {
+    if (Helper.IsLocationAvailable(location)) return true;
+    Print($"Location {Helper.LocationDisplayName(location)} is missing at {zone}");
+    return false;
+  }
+
   protected override void OnEnd()
   {
     var text = $"{Operation} completed. {Operated} locations {Verb}.";
@@ -36,47 +45,42 @@ public abstract class LocationOperation : ZoneOperation
     Print(text);
   }
   /// <summary>Spawns a location to the game world.</summary>
-  protected void SpawnLocation(Vector2s zone, ZoneSystem.LocationInstance location, float clearRadius)
+  protected bool SpawnLocation(Vector2s zone, ZoneSystem.LocationInstance location, float clearRadius)
   {
     var zs = ZoneSystem.instance;
     var root = zs.m_zones[zone].m_root;
     var zonePos = ZoneSystem.GetZonePos(zone);
     var heightmap = Zones.GetHeightmap(root);
-    Helper.ClearAreaForLocation(zone, location, clearRadius);
-    var resetRadius = Args.TerrainReset == 0f ? location.m_location.m_exteriorRadius : Args.TerrainReset;
-    ResetTerrain.Execute(location.m_position, resetRadius);
-    zs.m_tempSpawnedObjects.Clear();
-    zs.m_tempClearAreas.Clear();
-    zs.PlaceLocations(zone, zonePos, root.transform, heightmap, zs.m_tempClearAreas, ZoneSystem.SpawnMode.Ghost, zs.m_tempSpawnedObjects);
-    foreach (var obj in zs.m_tempSpawnedObjects)
-      UnityEngine.Object.Destroy(obj);
-    zs.m_tempSpawnedObjects.Clear();
+    location.m_placed = false;
+    var resetRadius = Args.TerrainRadius(location.m_location);
+    if (!ClearLocationArea(zone, location, clearRadius, resetRadius) || !CheckLocation(zone, location.m_location)) return false;
+    List<UnityEngine.GameObject> spawnedObjects = [];
+    // The old location's terrain may still be applied until the end of the frame.
+    var previousArea = ResetTerrain.SpawnArea;
+    var wasGhostInit = ZNetView.m_ghostInit;
+    ResetTerrain.SpawnArea = (location.m_position, resetRadius, ProtectedZones);
+    try
+    {
+      zs.PlaceLocations(zone, zonePos, root.transform, heightmap, [], ZoneSystem.SpawnMode.Ghost, spawnedObjects);
+    }
+    finally
+    {
+      ResetTerrain.SpawnArea = previousArea;
+      ZNetView.m_ghostInit = wasGhostInit;
+      foreach (var obj in spawnedObjects)
+        UnityEngine.Object.Destroy(obj);
+    }
+    if (!zs.m_locationInstances.TryGetValue(zone, out var placed) || !placed.m_placed) return false;
+    Helper.SetLocation(zone, placed.m_location, placed.m_position, true);
+    return true;
   }
   public static HashSet<string> Ids(IEnumerable<string> ids, IEnumerable<string> ignore)
   {
     // Safeguard against missing the argument.
     if (ids.Count() == 0) return [];
-    return [.. AllIds().Where(id => ids.Any(x => Helper.IsIncluded(x, id)) && (ignore.Count() == 0 || !ignore.Contains(id)))];
+    return [.. AllIds().Where(id => ids.Any(pattern => Helper.IsIncluded(pattern, id)) && !ignore.Any(pattern => Helper.IsIncluded(pattern, id)))];
   }
-  public static List<string> AllIds()
-  {
-    if (ServerIds != null) return ServerIds;
-    return [.. ZoneSystem.instance.m_locations.Where(Helper.IsValid).Select(location => location.m_prefab.Name).Distinct()];
-  }
-  public static void SetServerIds(string? data)
-  {
-    if (data == null)
-    {
-      ServerIds = null;
-      ServerIdsHash = 0;
-      return;
-    }
-    var hash = data.GetStableHashCode();
-    if (ServerIdsHash == hash) return;
-    ServerIdsHash = hash;
-    ServerIds = [.. data.Split('|').Where(s => !string.IsNullOrEmpty(s))];
-  }
-  public static int GetServerIdsHash() => ServerIdsHash;
+  public static List<string> AllIds() => ServerIds.LocationIds();
 
   public static string IdString(IEnumerable<string> ids)
   {
@@ -84,21 +88,20 @@ public abstract class LocationOperation : ZoneOperation
     if (ids.Count() == 0) return "";
     return " " + Helper.JoinRows(ids);
   }
-  public static void Register(string name)
+  private static readonly Dictionary<string, Func<int, List<string>?>> Extras = new()
   {
-    CommandWrapper.Register(name, AutoComplete, Named);
-  }
-  private static Dictionary<string, Func<int, List<string>?>> CreateNamed()
+    ["log"] = index => CommandWrapper.Flag("log", "Outputs to the log file instead of the console"),
+    ["explored"] = index => index == 0 ? ["true", "false"] : null,
+    ["attempts"] = index => index == 0 ? CommandWrapper.Info("attempts=<color=yellow>multiplier</color> | Scales the placement attempt budget (default 1).") : null,
+  };
+
+  /// <summary>Registers a command with optional named parameters from Extras.</summary>
+  public static void Register(string name, string[] names, params string[] extras)
   {
-    var named = FiltererParameters.GetAutoComplete();
-    named["id"] = index => AllIds();
+    var named = FiltererParameters.GetAutoComplete(names);
     named["ignore"] = index => AllIds();
-    return named;
+    foreach (var extra in extras) named[extra] = Extras[extra];
+    FiltererParameters.Register(name, named, AllIds);
   }
-
-  private static readonly Dictionary<string, Func<int, List<string>?>> Named = CreateNamed();
-
-  private static readonly List<string> Parameters = [.. FiltererParameters.Parameters.Concat(["id", "ignore"]).OrderBy(x => x)];
-  private static readonly Func<int, List<string>> AutoComplete = index => index == 0 ? AllIds() : Parameters;
 }
 

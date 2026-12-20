@@ -1,6 +1,6 @@
-using System.Collections.Generic;
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 namespace UpgradeWorld;
@@ -8,7 +8,8 @@ namespace UpgradeWorld;
 /// <summary>Destroys everything in a zone so that the world generator can regenerate it.</summary>
 public class ResetZones : ZoneOperation
 {
-  private Dictionary<Vector2s, Direction> BorderZones = [];
+  private readonly Dictionary<Vector2s, Direction> BorderZones = [];
+  private readonly HashSet<Vector2s> resetZones = [];
   private readonly string OperationId = Guid.NewGuid().ToString("N");
   private readonly string Command;
   private ResetZdoCounter? Counter;
@@ -23,9 +24,13 @@ public class ResetZones : ZoneOperation
     InitString = args.Print("Reset");
     Filterers = FiltererFactory.Create(args);
   }
-  private int Reseted = 0;
   protected override void OnStart()
   {
+    base.OnStart();
+    // Terrain-modified and excluded location zones keep their objects, borders and persistent events.
+    var terrainZones = Filterers.OfType<TerrainModificationFilterer>().FirstOrDefault()?.ExcludedZones ?? [];
+    var excludedZones = ZoneSystem.instance.m_locationInstances.Keys.Where(Args.IsLocationExcluded);
+    ProtectedZones = [.. ProtectedZones, .. terrainZones, .. excludedZones];
     Started = DateTime.UtcNow;
     ZDOMan manager = ZDOMan.instance;
     Before = manager.m_objectsByID.Count;
@@ -48,24 +53,16 @@ public class ResetZones : ZoneOperation
   }
   protected override bool ExecuteZone(Vector2s zone)
   {
+    if (ProtectedZones.Contains(zone)) return true;
     var zs = ZoneSystem.instance;
-    var objs = Helper.GetZDOs(zone);
+    foreach (var zdo in Helper.GetZDOs(zone) ?? [])
+      Helper.DestroyZDO(zdo, Counter);
 
-    if (objs != null)
+    if (zs.m_locationInstances.TryGetValue(zone, out var location))
     {
-      foreach (var zdo in objs)
-      {
-        var position = zdo.GetPosition();
-        if (ZoneSystem.GetZone(position) == zone)
-          Helper.RemoveZDO(zdo, Counter);
-      }
-    }
-    var locations = zs.m_locationInstances;
-    if (locations.TryGetValue(zone, out var location))
-    {
-      location.m_placed = false;
-      location.m_position = new(location.m_position.x, WorldGenerator.instance.GetHeight(location.m_position.x, location.m_position.z), location.m_position.z);
-      zs.m_locationInstances[zone] = location;
+      var position = location.m_position;
+      position.y = WorldGenerator.instance.GetHeight(position.x, position.z);
+      Helper.SetLocation(zone, location.m_location, position, false);
     }
     zs.m_generatedZones.Remove(zone);
     if (zs.m_zones.TryGetValue(zone, out var z))
@@ -73,7 +70,7 @@ public class ResetZones : ZoneOperation
       UnityEngine.Object.Destroy(z.m_root);
       zs.m_zones.Remove(zone);
     }
-    Reseted++;
+    resetZones.Add(zone);
     AddBorder(zone, Direction.North);
     AddBorder(zone, Direction.East);
     AddBorder(zone, Direction.South);
@@ -116,16 +113,25 @@ public class ResetZones : ZoneOperation
 
   protected override void OnEnd()
   {
-    var text = $"{Operation} completed. {Reseted} zones reseted.";
+    var text = $"{Operation} completed. {resetZones.Count} zones reseted.";
+    // Removed after the zones so that possible locations would be correctly unplaced.
+    var events = PersistentEvents.Active().FindAll(e =>
+      PersistentEvents.Touches(e, resetZones) && !ProtectedZones.Contains(ZoneSystem.GetZone(e.position)));
+    if (events.Count > 0)
+    {
+      PersistentEvents.Remove(events, ProtectedZones);
+      text += $" {events.Count} persistent event{(events.Count > 1 ? "s" : "")} removed.";
+    }
     if (Failed > 0) text += " " + Failed + " errors.";
     Print(text);
-    BorderZones = BorderZones.Where(kvp => ZoneSystem.instance.IsZoneGenerated(kvp.Key) && !Args.IsLocationExcluded(kvp.Key)).ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-    TerrainModificationFilterer? terrainFilterer = Filterers.OfType<TerrainModificationFilterer>().FirstOrDefault();
-    HashSet<Vector2s> terrainProtectedZones = terrainFilterer?.ExcludedZones ?? [];
-    new ResetBorder(Context, BorderZones, terrainProtectedZones);
-    ClutterSystem.instance?.ClearAll();
-    Helper.RecalculateTerrain();
-    Minimap.instance?.UpdateLocationPins(1000);
+    if (resetZones.Count > 0)
+    {
+      new ResetBorder(Context, BorderZones.Where(kvp => ZoneSystem.instance.IsZoneGenerated(kvp.Key) && !ProtectedZones.Contains(kvp.Key))
+        .ToDictionary(kvp => kvp.Key, kvp => kvp.Value));
+      ClutterSystem.instance?.ClearAll();
+      Helper.RecalculateTerrain();
+      Minimap.instance?.UpdateLocationPins(1000);
+    }
     Report(Failed == 0 ? "completed" : "failed", Failed > 0 ? $"{Failed} zone errors" : null);
   }
 
@@ -152,7 +158,7 @@ public class ResetZones : ZoneOperation
         ["startedUtc"] = Started?.ToString("o"),
         ["endedUtc"] = DateTime.UtcNow.ToString("o"),
         ["status"] = status,
-        ["zonesReset"] = Reseted,
+        ["zonesReset"] = resetZones.Count,
         ["zdosRemoved"] = Counter?.Removed,
         ["zdosRequested"] = Counter?.RequestedCount,
         ["zdosPending"] = Counter?.PendingCount,

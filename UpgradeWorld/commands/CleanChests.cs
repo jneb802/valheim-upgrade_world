@@ -4,12 +4,12 @@ public class CleanChestsCommand
 {
   public CleanChestsCommand()
   {
-    CommandWrapper.Register("clean_chests", index => FiltererParameters.Parameters, FiltererParameters.GetAutoComplete());
+    FiltererParameters.Register("clean_chests", FiltererParameters.GetAutoComplete(FiltererParameters.CleanNames));
     Helper.Command("clean_chests", "[...args] - Removes missing objects from chests.", (args) =>
     {
       FiltererParameters pars = new(args);
-      if (!pars.Valid(args.Context)) return;
       if (Helper.IsClient(args)) return;
+      if (!pars.Valid(args.Context)) return;
       Executor.AddOperation(new QueuedOperation(args.Context, pars.Pin, "Clean chests.", () =>
       {
         var zdos = EntityOperation.GetZDOs(pars);

@@ -45,7 +45,7 @@ public class Upgrade : BaseOperation
       }
       args.Pos = new(0, 4000f);
       args.MinDistance = 11600;
-      var ids = ZoneSystem.instance.m_locations.Where(loc => Helper.IsValid(loc) && loc.m_biome == Heightmap.Biome.AshLands && loc.m_enable).Select(loc => loc.m_prefab.Name).ToHashSet();
+      var ids = Helper.GetLocations().Where(loc => loc.m_biome == Heightmap.Biome.AshLands && loc.m_enable).Select(loc => loc.m_prefab.name).ToHashSet();
       Executor.AddOperation(new RemoveLocations(Context, [], args), false);
       Executor.AddOperation(new ResetZones(Context, args), false);
       if (ids.Count() > 0)
@@ -61,7 +61,7 @@ public class Upgrade : BaseOperation
       }
       args.Pos = new(0, -4000f);
       args.MinDistance = 11600;
-      var ids = ZoneSystem.instance.m_locations.Where(loc => Helper.IsValid(loc) && loc.m_biome == Heightmap.Biome.DeepNorth && loc.m_enable).Select(loc => loc.m_prefab.Name).ToHashSet();
+      var ids = Helper.GetLocations().Where(loc => loc.m_biome == Heightmap.Biome.DeepNorth && loc.m_enable).Select(loc => loc.m_prefab.name).ToHashSet();
       Executor.AddOperation(new RemoveLocations(Context, [], args), false);
       Executor.AddOperation(new ResetZones(Context, args), false);
       if (ids.Count() > 0)
@@ -79,8 +79,9 @@ public class Upgrade : BaseOperation
     }
     else if (type == "bearcave")
     {
-      Executor.AddOperation(new DistributeLocations(Context, ["BearCave", "BigRockClearing", "AncientUpgradeStation"], args), false);
-      Executor.AddOperation(new SpawnLocations(Context, ["BearCave", "BigRockClearing", "AncientUpgradeStation"], args), args.Start);
+      HashSet<string> locs = ["BearCave", "BigRockClearing", "AncientUpgradeStation", "WoodVillage2", "StoneTowerRuins07_sunk", "SwampHut1_1", "StoneTowerRuins05_leet", "GoblinCamp2_1", "TarPit1_1"];
+      Executor.AddOperation(new DistributeLocations(Context, locs, args), false);
+      Executor.AddOperation(new SpawnLocations(Context, locs, args), args.Start);
     }
     else if (type == "combatruins")
     {
@@ -99,7 +100,7 @@ public class Upgrade : BaseOperation
         Print("Error: This operation doesn't support extra parameters " + string.Join(", ", extra));
         return;
       }
-      new ResetChests(["TreasureChest_mountains"], ["Amber", "Coins", "AmberPearl", "Ruby", "Obsidian", "ArrowFrost", "OnionSeeds"], args.Start, new(args), Context);
+      Executor.AddOperation(new ResetChests(["TreasureChest_mountains"], ["Amber", "Coins", "AmberPearl", "Ruby", "Obsidian", "ArrowFrost", "OnionSeeds"], false, new(args), Context), args.Start);
     }
     else if (type == "mistlands")
     {
@@ -110,7 +111,7 @@ public class Upgrade : BaseOperation
       }
       args.Biomes = [Heightmap.Biome.Mistlands];
       Executor.AddOperation(new ResetZones(Context, args), false);
-      var ids = ZoneSystem.instance.m_locations.Where(loc => Helper.IsValid(loc) && loc.m_biome == Heightmap.Biome.Mistlands && loc.m_enable).Select(loc => loc.m_prefab.Name).ToHashSet();
+      var ids = Helper.GetLocations().Where(loc => loc.m_biome == Heightmap.Biome.Mistlands && loc.m_enable).Select(loc => loc.m_prefab.name).ToHashSet();
       Executor.AddOperation(new DistributeLocations(Context, ids, args), args.Start);
     }
     else if (type == "mistlands_worldgen")
